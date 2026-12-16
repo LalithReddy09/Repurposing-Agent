@@ -1,0 +1,180 @@
+% Swap the class for a venue style when you submit (acl, neurips, ijcai...).
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx,booktabs,amsmath,microtype,url}
+\usepackage[hidelinks]{hyperref}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+
+% \TODO{...} marks every number or claim still to be filled from results/.
+\newcommand{\TODO}[1]{\textcolor{red}{[TODO: #1]}}
+\newcommand{\NUM}[1]{\textcolor{blue}{#1}}   % numbers pasted from scores.json
+
+\title{Do Language-Model Agents Find Drug Repurposings That Turn Out to Be
+Real? A Temporally Validated Study}
+\author{Lalith Reddy\\\texttt{\TODO{email}}\\\TODO{affiliation}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Language-model agents are increasingly proposed as engines of biomedical
+discovery, but their output is usually judged by whether it \emph{sounds}
+novel and plausible, scored by human raters or by another language model.
+Neither test says whether a proposal was right. We evaluate drug repurposing
+prospectively instead. An agent is given a biomedical knowledge graph and a
+literature interface, both hard-capped at a knowledge cutoff of
+\NUM{31 December 2022}, and asked to propose approved drugs worth testing
+against diseases they are not used for. Its proposals are then checked against
+clinical trials that \emph{started} after the cutoff, so a hit is a prediction
+rather than a retrieval. Across \TODO{N} diseases we find \TODO{headline
+result}. We also show that \TODO{abstention result}, and that the baseline of
+simply naming the most frequently trialled drugs, which prior work omits,
+reaches \TODO{popularity number}. We release the benchmark and code.
+\end{abstract}
+
+\section{Introduction}
+\TODO{Four paragraphs.}
+\begin{enumerate}
+  \item Agents are being built to generate biomedical hypotheses
+        \citep{ke2026biodisco,qi2024hypothesis}, and repurposing is the form
+        of that task with the clearest payoff.
+  \item How they are judged today: LLM-as-judge and small expert panels, both
+        of which measure plausibility, not correctness.
+  \item The gap: no prospective test, no held-out future, and no control for
+        the fact that the model may simply be recalling what it read.
+  \item What we do: a temporal protocol with objective ground truth, plus an
+        abstention mechanism, since a system that cannot decline is not usable
+        \citep{feng2024abstain,zhang2024rtuning}.
+\end{enumerate}
+
+\paragraph{Contributions.}
+\begin{itemize}
+  \item A temporally clean repurposing benchmark: knowledge capped at the
+        cutoff, ground truth taken from trials started afterwards
+        \citep{ctgov}.
+  \item An agent whose every candidate carries the evidence it rests on, with a
+        critic that checks whether that evidence supports the claim, and a gate
+        that abstains when it does not.
+  \item An evaluation against baselines that prior work tends to omit, in
+        particular drug popularity.
+  \item \TODO{one-line statement of the main empirical finding}
+\end{itemize}
+
+\section{Related work}
+\paragraph{Agentic hypothesis generation.}
+\TODO{BioDisco, SciAgents, Biomni; all evaluated by judged novelty.}
+\citep{ke2026biodisco,qi2024hypothesis,xiong2025truthhypo}
+
+\paragraph{Knowledge-graph repurposing.}
+\TODO{Hetionet, PrimeKG; strong non-LLM baselines.}
+\citep{himmelstein2017hetionet,chandak2023primekg}
+
+\paragraph{Knowing what you do not know.}
+\TODO{abstention, calibration, selective prediction.}
+\citep{zhang2024rtuning,farquhar2024semantic,feng2024abstain,mallen2023trust}
+
+\paragraph{What is different here.} Prospective ground truth and an explicit
+abstention mechanism, rather than judged plausibility.
+
+\section{Task and temporal protocol}
+\label{sec:protocol}
+Let $t_c$ be the knowledge cutoff and $[t_0,t_1]$ the evaluation window with
+$t_0 > t_c$. A \emph{repurposing event} is a pair $(d,x)$ of an approved drug
+$d$ and a disease $x$ such that a trial of $d$ for $x$ started inside
+$[t_0,t_1]$ and $(d,x)$ is not recorded as an indication or off-label use in
+the knowledge graph. The agent sees only knowledge published on or before
+$t_c$, so any event it names is a prospective prediction.
+
+\paragraph{Why trial starts.} A trial starting is a strong, dated, public
+signal that domain experts judged the pair worth testing. It is not evidence
+of efficacy, which we return to in Section~\ref{sec:limitations}.
+
+\section{Method}
+\TODO{Figure: the agent pipeline.} The agent runs five stages.
+\begin{description}
+  \item[Explorer] retrieves the disease neighbourhood from PrimeKG.
+  \item[Librarian] retrieves PubMed abstracts, filtered to $\le t_c$.
+  \item[Proposer] returns ranked candidates, each with a mechanism and the
+        evidence items it rests on.
+  \item[Critic] independently scores whether the cited evidence supports the
+        stated mechanism.
+  \item[Gate] keeps a candidate when
+        $\textit{confidence} \times \textit{support} \ge \tau$, and abstains
+        otherwise.
+\end{description}
+
+\section{Experimental setup}
+\paragraph{Data.} PrimeKG \citep{chandak2023primekg}
+(\NUM{17{,}080} diseases, \NUM{4{,}050{,}249} relations); PubMed;
+ClinicalTrials.gov \citep{ctgov}. \TODO{counts after filtering}
+
+\paragraph{Models.} \TODO{model names and versions, temperature 0.}
+
+\paragraph{Baselines.} Agent without critic; literature only; model memory
+only; knowledge-graph heuristic (Adamic--Adar); drug popularity; random.
+
+\paragraph{Metrics.} hit@$k$, precision@$k$, recall@$k$, MRR, coverage and
+selective precision. Confidence intervals come from a bootstrap over diseases,
+which is the unit of sampling. Method pairs are compared with a paired
+bootstrap.
+
+\paragraph{Name matching.} \TODO{report the match rate between trial
+intervention strings and knowledge-graph drug names, and between trial
+conditions and disease names.}
+
+\section{Results}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.78\linewidth]{../results/fig1_methods.pdf}
+  \caption{Precision@$k$ by method, with 95\% bootstrap confidence intervals
+  over diseases. \TODO{one-sentence reading of the figure}}
+  \label{fig:methods}
+\end{figure}
+
+\paragraph{Does the agent beat the baselines?} \TODO{numbers from
+results/scores.json; state the paired-bootstrap difference and its interval.}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.62\linewidth]{../results/fig3_hit_at_k.pdf}
+  \caption{hit@$k$ as $k$ grows. \TODO{reading}}
+  \label{fig:hitk}
+\end{figure}
+
+\paragraph{What does abstention buy?}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.62\linewidth]{../results/fig2_abstention.pdf}
+  \caption{Precision against coverage as the confidence gate tightens.
+  \TODO{reading}}
+  \label{fig:abstention}
+\end{figure}
+
+\paragraph{Where the critic changes the answer.} \TODO{qualitative examples:
+two candidates the critic correctly dropped, one it wrongly dropped.}
+
+\section{Discussion}
+\TODO{What the result means for agentic discovery claims; whether judged
+novelty tracks prospective correctness at all.}
+
+\section{Limitations}
+\label{sec:limitations}
+\begin{itemize}
+  \item A trial starting shows judged plausibility, not efficacy, and trials
+        are registered for commercial as well as scientific reasons.
+  \item Absence from the knowledge graph does not prove a link is unknown.
+  \item Drug and condition name matching is approximate; we report its rate.
+  \item The evaluation window is short, so slow-moving areas are
+        under-represented.
+  \item \TODO{any leakage you could not rule out}
+\end{itemize}
+
+\section*{Reproducibility}
+Code and benchmark: \TODO{github link}. Every model call and literature query
+is cached, and all runs use temperature $0$ with a fixed seed.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}
