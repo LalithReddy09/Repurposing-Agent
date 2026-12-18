@@ -45,9 +45,16 @@ LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.0-flash")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+# Ollama's own server wants a bare host:port, but requests needs a scheme.
+if not OLLAMA_HOST.startswith(("http://", "https://")):
+    OLLAMA_HOST = "http://" + OLLAMA_HOST
 # Our prompts run to ~4k tokens; Ollama defaults far lower and will
 # silently truncate or reject them.
 OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "12288"))
+# Appended to every system prompt. For Qwen3 and other reasoning models,
+# set SYSTEM_SUFFIX="/no_think" to skip the internal monologue: far faster
+# on CPU, and the JSON comes back clean.
+SYSTEM_SUFFIX = os.getenv("SYSTEM_SUFFIX", "")
 
 # ------------------------------------------- prompt budget (free-tier safe)
 # Characters of each evidence block sent to the model. Roughly 4 chars per
