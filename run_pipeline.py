@@ -37,7 +37,7 @@ def stage_data(force: bool = False) -> None:
     known = primekg.known_treatments()
     print(f"[primekg] {len(drugs)} drugs with therapeutic edges, {len(known)} known pairs")
 
-    report = match.build()
+    report = match.build()                      # name matching + alias maps
     d_alias = json.load(match.DISEASE_ALIAS.open())
     r_alias = json.load(match.DRUG_ALIAS.open())
 
@@ -51,6 +51,7 @@ def stage_data(force: bool = False) -> None:
     sizes = Counter(len(v) for v in gt.values())
     print(f"[data] drugs per disease: {dict(sorted(sizes.items())[:10])} ...")
 
+    # the only number that matters: diseases we can actually run the agent on
     kg_dis = set(primekg.disease_vocabulary())
     usable = {d: v for d, v in gt.items() if d in kg_dis}
     n_pairs = sum(len(v) for v in usable.values())
@@ -58,6 +59,9 @@ def stage_data(force: bool = False) -> None:
         f"[data] USABLE: {len(usable)} diseases in both the knowledge graph "
         f"and the ground truth, {n_pairs} drug-disease pairs"
     )
+    if len(usable) < 50:
+        print("[data] WARNING: too few usable diseases; matching needs work "
+              "before the study is viable")
 
 
 # ------------------------------------------------------------ stage: predict
@@ -83,8 +87,21 @@ def stage_predict(
     diseases = _pick_diseases(gt, n_diseases, C.SEED)
     print(f"[predict] {len(diseases)} diseases, methods={methods}")
 
-    pairs_df = ctgov.build_pairs(verbose=False)
-    popularity = Counter(pairs_df.drug)
+    # Popularity counts come from the raw trial file when it is present, and
+    # from the bundle otherwise, so a GPU run needs no 15 MB of trial data.
+    popularity: Counter = Counter()
+    if "popularity" in methods:
+        try:
+            popularity = Counter(ctgov.build_pairs(verbose=False).drug)
+        except FileNotFoundError:
+            bundled = C.ROOT / "bundle" / "drug_popularity.json"
+            if not bundled.exists():
+                raise SystemExit(
+                    "popularity needs either the trial data or "
+                    f"{bundled}; run --stage data, or build the bundle"
+                )
+            popularity = Counter(json.load(bundled.open()))
+            print(f"[predict] popularity from bundle ({len(popularity)} drugs)")
 
     preds: Dict[str, Dict[str, List[str]]] = {m: {} for m in methods}
     cand_store: Dict[str, List[dict]] = {}
