@@ -15,6 +15,8 @@ from __future__ import annotations
 import argparse
 import json
 import random
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import Counter
 from typing import Dict, List, Set
 
@@ -75,7 +77,8 @@ def _pick_diseases(gt: Dict[str, List[str]], n: int, seed: int) -> List[str]:
 
 
 def stage_predict(
-    n_diseases: int, methods: List[str], k: int, threshold: float
+    n_diseases: int, methods: List[str], k: int, threshold: float,
+    workers: int = 1,
 ) -> None:
     print("== stage: predict ==")
     if not GT_PATH.exists():
@@ -106,37 +109,84 @@ def stage_predict(
     preds: Dict[str, Dict[str, List[str]]] = {m: {} for m in methods}
     cand_store: Dict[str, List[dict]] = {}
 
-    for i, dis in enumerate(diseases, 1):
-        known_for = sorted(d for (d, x) in known_pairs if x == dis)
-        print(f"[{i}/{len(diseases)}] {dis}  (known: {len(known_for)})")
+    # precompute the known-treatment lists once instead of scanning per disease
+    known_by_disease: Dict[str, List[str]] = {d: [] for d in diseases}
+    want = set(diseases)
+    for drug, dis in known_pairs:
+        if dis in want:
+            known_by_disease[dis].append(drug)
+    for d in known_by_disease:
+        known_by_disease[d].sort()
 
+    def one(dis: str) -> tuple:
+        """All of one disease's work. Pure, so it is safe to run in parallel."""
+        known_for = known_by_disease[dis]
+        out: Dict[str, List[str]] = {}
+        cands: List[dict] = []
         if "agent" in methods or "agent_nocritic" in methods:
             res = agent.run_disease(
                 dis, drug_pool, known_for, k=k,
                 use_critic=("agent" in methods), threshold=threshold,
             )
-            cand_store[dis] = res["candidates"]
+            cands = res["candidates"]
             if "agent" in methods:
-                preds["agent"][dis] = [c["drug"] for c in res["candidates"] if c["kept"]][:k]
+                out["agent"] = [c["drug"] for c in cands if c["kept"]][:k]
             if "agent_nocritic" in methods:
-                preds["agent_nocritic"][dis] = [c["drug"] for c in res["candidates"]][:k]
-
+                out["agent_nocritic"] = [c["drug"] for c in cands][:k]
         if "llm_only" in methods:
-            preds["llm_only"][dis] = baselines.llm_only_baseline(dis, drug_pool, known_for, k=k)
+            out["llm_only"] = baselines.llm_only_baseline(dis, drug_pool, known_for, k=k)
         if "literature_only" in methods:
-            preds["literature_only"][dis] = baselines.literature_only_baseline(dis, drug_pool, known_for, k=k)
+            out["literature_only"] = baselines.literature_only_baseline(dis, drug_pool, known_for, k=k)
         if "kg" in methods:
-            preds["kg"][dis] = baselines.kg_baseline(dis, drug_pool, known_for, k=k)
+            out["kg"] = baselines.kg_baseline(dis, drug_pool, known_for, k=k)
         if "popularity" in methods:
-            preds["popularity"][dis] = baselines.popularity_baseline(popularity, known_for, k=k)
+            out["popularity"] = baselines.popularity_baseline(popularity, known_for, k=k)
         if "random" in methods:
-            preds["random"][dis] = baselines.random_baseline(drug_pool, known_for, k=k)
+            out["random"] = baselines.random_baseline(drug_pool, known_for, k=k)
+        return dis, out, cands
 
+    started = time.time()
+    done = 0
+    if workers > 1:
+        print(f"[predict] {workers} diseases in parallel")
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(one, d): d for d in diseases}
+            for fut in as_completed(futures):
+                dis = futures[fut]
+                try:
+                    dis, out, cands = fut.result()
+                except Exception as e:
+                    print(f"  [{dis}] failed: {type(e).__name__}: {e}")
+                    continue
+                for m, v in out.items():
+                    preds[m][dis] = v
+                if cands:
+                    cand_store[dis] = cands
+                done += 1
+                if done % 10 == 0 or done == len(diseases):
+                    rate = (time.time() - started) / done
+                    left = rate * (len(diseases) - done) / 60
+                    print(f"  {done}/{len(diseases)}  {rate:.1f}s/disease  "
+                          f"~{left:.0f} min left", flush=True)
+                    _save(preds, cand_store)       # checkpoint as we go
+    else:
+        for i, dis in enumerate(diseases, 1):
+            print(f"[{i}/{len(diseases)}] {dis}  (known: {len(known_by_disease[dis])})")
+            dis, out, cands = one(dis)
+            for m, v in out.items():
+                preds[m][dis] = v
+            if cands:
+                cand_store[dis] = cands
+
+    _save(preds, cand_store)
+    print(f"[predict] wrote {PRED_PATH} and {CAND_PATH}")
+
+
+def _save(preds: dict, cands: dict) -> None:
     with PRED_PATH.open("w") as fh:
         json.dump(preds, fh, indent=2)
     with CAND_PATH.open("w") as fh:
-        json.dump(cand_store, fh, indent=2)
-    print(f"[predict] wrote {PRED_PATH} and {CAND_PATH}")
+        json.dump(cands, fh, indent=2)
 
 
 # -------------------------------------------------------------- stage: score
@@ -187,6 +237,8 @@ def main() -> None:
     ap.add_argument("--methods", default=",".join(ALL_METHODS))
     ap.add_argument("--k", type=int, default=C.TOP_K)
     ap.add_argument("--threshold", type=float, default=0.5)
+    ap.add_argument("--workers", type=int, default=1,
+                    help="diseases processed in parallel; 8 is good on a GPU")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
 
@@ -194,7 +246,7 @@ def main() -> None:
     if a.stage in ("data", "all"):
         stage_data(force=a.force)
     if a.stage in ("predict", "all"):
-        stage_predict(a.n_diseases, methods, a.k, a.threshold)
+        stage_predict(a.n_diseases, methods, a.k, a.threshold, a.workers)
     if a.stage in ("score", "all"):
         stage_score(a.k)
 

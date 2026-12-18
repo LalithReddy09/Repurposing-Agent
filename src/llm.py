@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import threading
 import time
 from typing import Optional
 
@@ -22,6 +23,7 @@ import requests
 from . import config as C
 
 _CACHE_PATH = C.PROC / "llm_cache.sqlite"
+_CACHE_LOCK = threading.Lock()   # sqlite writes are serialised through this
 
 
 def _cache() -> sqlite3.Connection:
@@ -127,12 +129,17 @@ def complete(
     """Return the model's text completion, cached on disk."""
     backend = backend or C.LLM_BACKEND
     model = model or C.LLM_MODEL
+    if C.SYSTEM_SUFFIX:
+        system = f"{system} {C.SYSTEM_SUFFIX}".strip()
     k = _key(backend, model, prompt, system, temperature)
 
     if use_cache:
-        con = _cache()
-        row = con.execute("SELECT response FROM cache WHERE k=?", (k,)).fetchone()
-        con.close()
+        with _CACHE_LOCK:
+            con = _cache()
+            row = con.execute(
+                "SELECT response FROM cache WHERE k=?", (k,)
+            ).fetchone()
+            con.close()
         if row is not None:
             return row[0]
 
@@ -143,13 +150,14 @@ def complete(
         try:
             out = fn(prompt, system, model, temperature)
             if out:
-                con = _cache()
-                con.execute(
-                    "INSERT OR REPLACE INTO cache VALUES (?,?,?,?,?)",
-                    (k, out, backend, model, time.time()),
-                )
-                con.commit()
-                con.close()
+                with _CACHE_LOCK:
+                    con = _cache()
+                    con.execute(
+                        "INSERT OR REPLACE INTO cache VALUES (?,?,?,?,?)",
+                        (k, out, backend, model, time.time()),
+                    )
+                    con.commit()
+                    con.close()
                 if C.REQUEST_DELAY > 0:
                     time.sleep(C.REQUEST_DELAY)
                 return out
@@ -164,6 +172,8 @@ def complete(
 def complete_json(prompt: str, system: str = "", **kw) -> object:
     """Completion parsed as JSON, tolerant of markdown fences."""
     txt = complete(prompt, system, **kw).strip()
+    if "</think>" in txt:              # reasoning models wrap their monologue
+        txt = txt.rsplit("</think>", 1)[1].strip()
     if txt.startswith("```"):
         txt = txt.split("```")[1]
         if txt.lstrip().lower().startswith("json"):

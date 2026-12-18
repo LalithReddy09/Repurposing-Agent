@@ -86,6 +86,6 @@ import run_pipeline as RP
 RP.stage_data()
 RP.stage_predict(n_diseases=8,
                  methods=["agent", "agent_nocritic", "llm_only", "kg", "popularity", "random"],
-                 k=6, threshold=0.5)
+                 k=6, threshold=0.5, workers=4)
 RP.stage_score(k=6)
 print("\nSMOKE TEST PASSED")
