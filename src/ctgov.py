@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Dict, Iterable, List, Set, Tuple
 
 import pandas as pd
@@ -32,6 +34,7 @@ _FIELDS = [
 ]
 
 _RAW_JSON = C.RAW / "ctgov_window.jsonl"
+_CHUNK_DIR = C.RAW / "ctgov_chunks"
 _PAIRS_CSV = C.PROC / "ctgov_pairs.csv"
 
 _PAREN = re.compile(r"\([^)]*\)")
@@ -66,6 +69,63 @@ def normalise_condition(name: str) -> str:
 
 
 # ------------------------------------------------------------- download
+def _months(start: str, end: str) -> List[Tuple[str, str, str]]:
+    """[(label, first_day, last_day), ...] covering [start, end] by month."""
+    y0, m0 = int(start[:4]), int(start[5:7])
+    y1, m1 = int(end[:4]), int(end[5:7])
+    out = []
+    y, m = y0, m0
+    while (y, m) <= (y1, m1):
+        if m == 12:
+            ny, nm = y + 1, 1
+        else:
+            ny, nm = y, m + 1
+        last = (datetime(ny, nm, 1) - timedelta(days=1)).day
+        out.append((f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last:02d}"))
+        y, m = ny, nm
+    return out
+
+
+def _fetch_range(first: str, last: str, dest: Path, *, verbose: bool) -> int:
+    """Download one date range into `dest`, atomically. Returns study count."""
+    params = {
+        "filter.advanced": f"AREA[StartDate]RANGE[{first},{last}]",
+        "query.term": "AREA[StudyType]INTERVENTIONAL",
+        "fields": "|".join(_FIELDS),
+        "pageSize": C.CTGOV_PAGE_SIZE,
+    }
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    written, token = 0, None
+    with tmp.open("w") as fh:
+        while True:
+            if token:
+                params["pageToken"] = token
+            else:
+                params.pop("pageToken", None)
+            for attempt in range(8):
+                try:
+                    r = requests.get(C.CTGOV_API, params=params, timeout=120)
+                    r.raise_for_status()
+                    break
+                except Exception as e:
+                    if attempt == 7:
+                        tmp.unlink(missing_ok=True)
+                        raise
+                    if verbose:
+                        print(f"    retry {attempt + 1}: {type(e).__name__}")
+                    time.sleep(min(2 ** attempt, 30))
+            payload = r.json()
+            studies = payload.get("studies", [])
+            for st in studies:
+                fh.write(json.dumps(st) + "\n")
+            written += len(studies)
+            token = payload.get("nextPageToken")
+            if not token or not studies:
+                break
+    tmp.replace(dest)
+    return written
+
+
 def download_window(
     start: str = C.EVAL_WINDOW_START,
     end: str = C.EVAL_WINDOW_END,
@@ -73,51 +133,46 @@ def download_window(
     force: bool = False,
     verbose: bool = True,
 ) -> int:
-    """Page through every interventional study started in [start, end]."""
-    if _RAW_JSON.exists() and not force:
-        n = sum(1 for _ in _RAW_JSON.open())
-        if verbose:
-            print(f"[ctgov] cached: {n} studies in {_RAW_JSON}")
-        return n
+    """Download the window one month at a time, resuming where it left off.
 
-    params = {
-        "filter.advanced": f"AREA[StartDate]RANGE[{start},{end}]",
-        "query.term": "AREA[StudyType]INTERVENTIONAL",
-        "fields": "|".join(_FIELDS),
-        "pageSize": C.CTGOV_PAGE_SIZE,
-        "countTotal": "true",
-    }
-    total_written = 0
-    token = None
+    Each month lands in its own file under data/raw/ctgov_chunks/. A month is
+    written only when it completes, so an interruption costs minutes, not
+    hours, and a rerun picks up from the first missing month.
+    """
+    _CHUNK_DIR.mkdir(parents=True, exist_ok=True)
+    chunks = _months(start, end)
+    if force:
+        for label, _, _ in chunks:
+            (_CHUNK_DIR / f"{label}.jsonl").unlink(missing_ok=True)
+
+    total = 0
+    done = 0
+    for label, first, last in chunks:
+        dest = _CHUNK_DIR / f"{label}.jsonl"
+        if dest.exists():
+            n = sum(1 for _ in dest.open())
+            total += n
+            done += 1
+            if verbose:
+                print(f"[ctgov] {label}: cached ({n})")
+            continue
+        n = _fetch_range(first, last, dest, verbose=verbose)
+        total += n
+        done += 1
+        if verbose:
+            print(f"[ctgov] {label}: {n} studies  ({done}/{len(chunks)} months, {total} total)")
+
+    # stitch the chunks into the flat file the rest of the code expects
     tmp = _RAW_JSON.with_suffix(_RAW_JSON.suffix + ".part")
-    with tmp.open("w") as fh:
-        while True:
-            if token:
-                params["pageToken"] = token
-            for attempt in range(6):
-                try:
-                    r = requests.get(C.CTGOV_API, params=params, timeout=120)
-                    r.raise_for_status()
-                    break
-                except Exception as e:
-                    if attempt == 5:
-                        raise
-                    print(f"[ctgov] retry {attempt + 1}: {e}")
-                    time.sleep(3 * (attempt + 1))
-            payload = r.json()
-            studies = payload.get("studies", [])
-            for s in studies:
-                fh.write(json.dumps(s) + "\n")
-            total_written += len(studies)
-            if verbose and total_written % 2000 < C.CTGOV_PAGE_SIZE:
-                print(f"[ctgov] {total_written} studies...")
-            token = payload.get("nextPageToken")
-            if not token or not studies:
-                break
-        tmp.replace(_RAW_JSON)
+    with tmp.open("w") as out:
+        for label, _, _ in chunks:
+            src = _CHUNK_DIR / f"{label}.jsonl"
+            if src.exists():
+                out.write(src.read_text())
+    tmp.replace(_RAW_JSON)
     if verbose:
-        print(f"[ctgov] wrote {total_written} studies to {_RAW_JSON}")
-    return total_written
+        print(f"[ctgov] {total} studies across {len(chunks)} months -> {_RAW_JSON}")
+    return total
 
 
 def _extract(study: dict) -> List[Tuple[str, str, str, str]]:
@@ -172,6 +227,7 @@ def ground_truth(
     known: Set[Tuple[str, str]],
     *,
     disease_aliases: Dict[str, str] | None = None,
+    drug_aliases: Dict[str, str] | None = None,
 ) -> Dict[str, Set[str]]:
     """disease -> set of drugs newly trialled for it inside the window.
 
@@ -181,12 +237,14 @@ def ground_truth(
     """
     df = build_pairs(verbose=False)
     approved = {str(d).strip().lower() for d in approved_drugs}
-    alias = disease_aliases or {}
+    d_alias = disease_aliases or {}
+    r_alias = drug_aliases or {}
     out: Dict[str, Set[str]] = {}
     for drug, cond in zip(df.drug, df.condition):
+        drug = r_alias.get(drug, drug)
         if drug not in approved:
             continue
-        dis = alias.get(cond, cond)
+        dis = d_alias.get(cond, cond)
         if (drug, dis) in known:
             continue
         out.setdefault(dis, set()).add(drug)

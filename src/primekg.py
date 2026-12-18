@@ -30,13 +30,28 @@ def _norm(s: str) -> str:
 @functools.lru_cache(maxsize=1)
 def load_edges() -> pd.DataFrame:
     """Full PrimeKG edge table, normalised names."""
-    if not C.PRIMEKG_CSV.exists():
-        raise FileNotFoundError(
-            f"{C.PRIMEKG_CSV} not found.\n"
-            "Download kg.csv from Harvard Dataverse (doi:10.7910/DVN/IXA7BM) "
-            f"into {C.RAW}/"
+    path = C.PRIMEKG_CSV
+    if not path.exists():
+        subset = next(
+            (
+                q
+                for q in (
+                    C.ROOT / "bundle" / "kg_subset.csv.gz",
+                    C.ROOT / "bundle" / "kg_subset.csv",
+                )
+                if q.exists()
+            ),
+            None,
         )
-    df = pd.read_csv(C.PRIMEKG_CSV, low_memory=False)
+        if subset is not None:
+            path = subset
+        else:
+            raise FileNotFoundError(
+                f"{C.PRIMEKG_CSV} not found.\n"
+                "Download kg.csv from Harvard Dataverse (doi:10.7910/DVN/IXA7BM) "
+                f"into {C.RAW}/, or place a bundle/ directory here."
+            )
+    df = pd.read_csv(path, low_memory=False)
     df.columns = [c.strip() for c in df.columns]
     for col in ("x_name", "y_name", "x_type", "y_type", "relation"):
         if col in df.columns:

@@ -38,6 +38,13 @@ def _key(backend: str, model: str, prompt: str, system: str, temperature: float)
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
+def _check(r: requests.Response) -> None:
+    """Raise with the server's own error text, which is where the reason is."""
+    if not r.ok:
+        body = (r.text or "")[:500].replace("\n", " ")
+        raise RuntimeError(f"HTTP {r.status_code} from {r.url.split('?')[0]}: {body}")
+
+
 # --------------------------------------------------------------- backends
 def _call_gemini(prompt: str, system: str, model: str, temperature: float) -> str:
     url = (
@@ -56,7 +63,7 @@ def _call_gemini(prompt: str, system: str, model: str, temperature: float) -> st
         json=payload,
         timeout=180,
     )
-    r.raise_for_status()
+    _check(r)
     data = r.json()
     try:
         return data["candidates"][0]["content"]["parts"][0]["text"]
@@ -74,11 +81,14 @@ def _call_ollama(prompt: str, system: str, model: str, temperature: float) -> st
                 + [{"role": "user", "content": prompt}]
             ),
             "stream": False,
-            "options": {"temperature": temperature},
+            "options": {
+                "temperature": temperature,
+                "num_ctx": C.OLLAMA_NUM_CTX,
+            },
         },
-        timeout=600,
+        timeout=900,
     )
-    r.raise_for_status()
+    _check(r)
     return r.json()["message"]["content"]
 
 
@@ -96,7 +106,7 @@ def _call_openai(prompt: str, system: str, model: str, temperature: float) -> st
         },
         timeout=180,
     )
-    r.raise_for_status()
+    _check(r)
     return r.json()["choices"][0]["message"]["content"]
 
 
@@ -140,6 +150,8 @@ def complete(
                 )
                 con.commit()
                 con.close()
+                if C.REQUEST_DELAY > 0:
+                    time.sleep(C.REQUEST_DELAY)
                 return out
             last_err = RuntimeError("empty completion")
         except Exception as e:  # rate limits, transient 5xx

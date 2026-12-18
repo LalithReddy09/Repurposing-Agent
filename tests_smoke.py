@@ -52,6 +52,10 @@ p = C.RAW / "ctgov_window.jsonl"
 p.write_text("\n".join(json.dumps(s) for s in studies) + "\n")
 (C.PROC / "ctgov_pairs.csv").unlink(missing_ok=True)
 
+# the smoke test never hits the network
+from src import ctgov as _ctgov
+_ctgov.download_window = lambda *a, **k: sum(1 for _ in p.open())
+
 # ---- stub the LLM ----------------------------------------------------------
 from src import llm
 def fake_complete_json(prompt, system="", **kw):

@@ -1,0 +1,66 @@
+% Agent pipeline figure. Pure TikZ: nothing to upload, nothing to regenerate.
+% Requires \usepackage{tikz} and
+% \usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw=black!55, rounded corners=1.5pt, line width=0.5pt,
+              minimum height=6.5mm, inner xsep=2mm, align=center},
+  src/.style={box, fill=black!4},
+  stage/.style={box, fill=blue!6, draw=blue!45},
+  gate/.style={box, fill=green!8, draw=green!45},
+  truth/.style={box, fill=orange!8, draw=orange!55},
+  flow/.style={-{Stealth[length=1.8mm]}, draw=black!60, line width=0.5pt},
+]
+
+% ---- row 1: evidence in -----------------------------------------------------
+\node[src]                          (kg)   {PrimeKG};
+\node[src,   below=3mm of kg]       (lit)  {PubMed};
+\node[stage, right=7mm of kg]       (exp)  {Explorer};
+\node[stage, right=7mm of lit]      (lib)  {Librarian};
+\node[stage, right=10mm of exp.east, anchor=west, yshift=-4.75mm] (prop)
+  {Proposer\\[-2pt]\scriptsize drug + mechanism + evidence};
+
+\draw[flow] (kg)  -- (exp);
+\draw[flow] (lit) -- (lib);
+\draw[flow] (exp) -- (prop);
+\draw[flow] (lib) -- (prop);
+
+% ---- row 2: audit and decision ---------------------------------------------
+\node[stage, below=9mm of lib.south west, anchor=north west] (crit)
+  {Critic\\[-2pt]\scriptsize does the evidence support it?};
+\node[gate,  right=6mm of crit] (gt)
+  {Gate\\[-2pt]\scriptsize $c \times s \ge \tau$};
+\node[box,   right=6mm of gt, fill=black!3] (out)  {candidates};
+\node[box,   below=2.5mm of out, fill=black!3] (abst) {abstain};
+
+\draw[flow] (prop.south) .. controls +(0,-5mm) and +(0,6mm) .. (crit.north);
+\draw[flow] (crit) -- (gt);
+\draw[flow] (gt.east) -- ++(3mm,0) |- (out.west);
+\draw[flow] (gt.east) -- ++(3mm,0) |- (abst.west);
+
+% ---- the temporal boundary --------------------------------------------------
+\begin{scope}[on background layer]
+  \node[fit=(kg)(lit)(exp)(lib)(prop)(crit)(gt)(out)(abst),
+        draw=black!25, dashed, rounded corners=3pt, inner sep=3mm] (world) {};
+\end{scope}
+\node[anchor=south west, font=\scriptsize\itshape, text=black!65]
+  at ([xshift=1mm]world.north west) {knowledge capped at $t_c$ = 31 Dec 2022};
+
+% ---- evaluation, strictly outside the agent's world -------------------------
+\node[truth, below=5mm of world.south east, anchor=north east]
+  (ct) {ClinicalTrials.gov\ \ \scriptsize trials started 2023--2026};
+\draw[flow, draw=orange!70] (abst.south-|out.south) ++(0,-1mm)
+  .. controls +(0,-4mm) and +(0,5mm) .. (ct.north)
+  node[midway, right=0.5mm, font=\scriptsize, text=orange!60!black]
+  {scored against};
+
+\end{tikzpicture}
+\caption{The agent pipeline. Everything inside the dashed boundary sees only
+material published on or before the cutoff $t_c$; ground truth lies outside
+it, in trials that began afterwards. A candidate survives only when the
+Proposer's confidence $c$ and the Critic's support score $s$ clear the
+threshold $\tau$, and the system abstains otherwise.}
+\label{fig:pipeline}
+\end{figure}

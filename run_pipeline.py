@@ -18,7 +18,7 @@ import random
 from collections import Counter
 from typing import Dict, List, Set
 
-from src import agent, baselines, config as C, ctgov, evaluate, primekg
+from src import agent, baselines, config as C, ctgov, evaluate, match, primekg
 
 PRED_PATH = C.RESULTS / "predictions.json"
 GT_PATH = C.PROC / "ground_truth.json"
@@ -37,13 +37,27 @@ def stage_data(force: bool = False) -> None:
     known = primekg.known_treatments()
     print(f"[primekg] {len(drugs)} drugs with therapeutic edges, {len(known)} known pairs")
 
-    gt = ctgov.ground_truth(drugs, known)
+    report = match.build()
+    d_alias = json.load(match.DISEASE_ALIAS.open())
+    r_alias = json.load(match.DRUG_ALIAS.open())
+
+    gt = ctgov.ground_truth(
+        drugs, known, disease_aliases=d_alias, drug_aliases=r_alias
+    )
     gt = {d: sorted(v) for d, v in gt.items() if v}
     with GT_PATH.open("w") as fh:
         json.dump(gt, fh, indent=2)
     print(f"[data] ground truth: {len(gt)} diseases with >=1 new trialled drug")
     sizes = Counter(len(v) for v in gt.values())
     print(f"[data] drugs per disease: {dict(sorted(sizes.items())[:10])} ...")
+
+    kg_dis = set(primekg.disease_vocabulary())
+    usable = {d: v for d, v in gt.items() if d in kg_dis}
+    n_pairs = sum(len(v) for v in usable.values())
+    print(
+        f"[data] USABLE: {len(usable)} diseases in both the knowledge graph "
+        f"and the ground truth, {n_pairs} drug-disease pairs"
+    )
 
 
 # ------------------------------------------------------------ stage: predict

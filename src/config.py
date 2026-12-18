@@ -45,6 +45,21 @@ LLM_MODEL = os.getenv("LLM_MODEL", "gemini-2.0-flash")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
+# Our prompts run to ~4k tokens; Ollama defaults far lower and will
+# silently truncate or reject them.
+OLLAMA_NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "12288"))
+
+# ------------------------------------------- prompt budget (free-tier safe)
+# Characters of each evidence block sent to the model. Roughly 4 chars per
+# token, so 6000 + 6000 is about 3k tokens of evidence per call.
+KG_CHARS = int(os.getenv("KG_CHARS", "6000"))
+LIT_CHARS = int(os.getenv("LIT_CHARS", "6000"))
+LIT_K = int(os.getenv("LIT_K", "5"))        # abstracts retrieved per disease
+DRUG_POOL_CAP = int(os.getenv("DRUG_POOL_CAP", "400"))
+
+# Seconds to wait after each UNCACHED model call, to stay under requests/min.
+# 15 RPM -> 4.0 ; 30 RPM -> 2.0 ; local model -> 0
+REQUEST_DELAY = float(os.getenv("REQUEST_DELAY", "4.0"))
 
 # ------------------------------------------------------------- experiment
 TOP_K = 20              # candidates the agent returns per disease
